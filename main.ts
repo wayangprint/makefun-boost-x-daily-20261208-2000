@@ -46,6 +46,7 @@ type PostCheck = {
   has_makefun_or_tag: boolean;
   has_play_code: boolean;
   own_words: string;
+  own_words_count: number;
 };
 
 function fail(message: string): never {
@@ -88,10 +89,11 @@ if (typeof postsJson !== 'object' || postsJson === null || !Array.isArray((posts
   fail('POSTS.json must be exactly {"posts": ["https://x.com/<handle>/status/<id>", ...]}');
 }
 const posts = (postsJson as { posts: unknown[] }).posts;
-if (posts.length !== 4) fail(`POSTS.json must name exactly 4 posts, found ${posts.length}`);
+// Rules: the list names 1 to 4 posts, counted as written; more than 4 is refused.
+if (posts.length < 1 || posts.length > 4) fail(`POSTS.json must name 1 to 4 posts, found ${posts.length}`);
 if (!posts.every((p) => typeof p === 'string')) fail('POSTS.json posts must all be strings');
 const quoteUrls = posts as string[];
-if (new Set(quoteUrls).size !== 4) fail('POSTS.json names a post twice');
+if (new Set(quoteUrls).size !== posts.length) fail('POSTS.json names a post twice');
 for (const url of quoteUrls) {
   if (postId(url) === null) fail(`not a post address: ${url}`);
   if (postHandle(url) !== EXPECTED_HANDLE) fail(`post is not by @${EXPECTED_HANDLE}: ${url}`);
@@ -110,8 +112,8 @@ if (existsSync(detailPath)) {
   if (detail.account !== `@${EXPECTED_HANDLE}`) fail('POSTS-DETAIL.json account is not @pumamentari');
   if (detail.play_code !== PLAY_CODE) fail('POSTS-DETAIL.json play code mismatch');
   if (BigInt(detail.floor_post_id) !== FLOOR_POST_ID) fail('POSTS-DETAIL.json floor post mismatch');
-  if (!Array.isArray(detail.posts) || detail.posts.length !== 4) {
-    fail('POSTS-DETAIL.json must hold exactly 4 posts');
+  if (!Array.isArray(detail.posts) || detail.posts.length !== posts.length) {
+    fail('POSTS-DETAIL.json must hold the same number of posts as POSTS.json');
   }
 }
 
@@ -137,12 +139,13 @@ const checks: PostCheck[] = quoteUrls.map((quote, i) => {
     has_makefun_or_tag: /\bmake\.fun\b/i.test(text) || /@makefunai\b/i.test(text),
     has_play_code: text.includes(PLAY_CODE),
     own_words: words,
+    own_words_count: words.length === 0 ? 0 : words.split(' ').length,
   };
 });
 
 if (detail) {
   const quotedUrls = checks.map((c) => c.quoted as string);
-  if (new Set(quotedUrls).size !== 4) fail('two quotes answer the same @makefunai post');
+  if (new Set(quotedUrls).size !== checks.length) fail('two quotes answer the same @makefunai post');
   for (const c of checks) {
     if (c.quoted_at_or_above_floor !== true) fail(`quoted post ${c.index} is below the pool floor`);
     if (!c.has_makefun_or_tag) fail(`quote ${c.index} carries neither make.fun nor @makefunai`);
@@ -150,7 +153,7 @@ if (detail) {
     if (c.own_words.length === 0) fail(`quote ${c.index} has no words of its own`);
   }
   const words = checks.map((c) => c.own_words);
-  if (new Set(words).size !== 4) fail('two quotes share the same own words');
+  if (new Set(words).size !== checks.length) fail('two quotes share the same own words');
 }
 
 // ---- Copy POSTS.json to /output (the starter's whole job) and report ----
@@ -166,14 +169,15 @@ const report = {
   account: `@${EXPECTED_HANDLE}`,
   floor_post_id: FLOOR_POST_ID.toString(),
   play_code: PLAY_CODE,
-  posts_count: 4,
+  posts_count: posts.length,
+  total_own_words: checks.reduce((sum, c) => sum + c.own_words_count, 0),
   all_quotes_distinct: true,
   all_quoted_distinct: detail !== null,
   all_quoted_at_or_above_floor: checks.every((c) => c.quoted_at_or_above_floor === true),
   all_carry_makefun_or_tag: checks.every((c) => c.has_makefun_or_tag),
   all_carry_play_code: checks.every((c) => c.has_play_code),
   all_have_own_words: checks.every((c) => c.own_words.length > 0),
-  all_own_words_distinct: detail !== null && new Set(checks.map((c) => c.own_words)).size === 4,
+  all_own_words_distinct: detail !== null && new Set(checks.map((c) => c.own_words)).size === checks.length,
   detail_verified: detail !== null,
   posts: checks,
   verdict: 'PASS',
